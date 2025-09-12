@@ -1,0 +1,51 @@
+pipeline {
+    agent any
+    environment {
+        IMAGE = "dockerhub-username/apachewebsite"
+        CREDS = "dockerhub-creds"
+        CONTAINER_NAME = "apache-website"
+    }
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+        stage('Build Image') {
+            steps { sh "docker build -t ${IMAGE}:${BUILD_NUMBER} ." }
+        }
+        stage('Push Image') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: CREDS, usernameVariable: 'USER', passwordVariable: 'PASS')]) {
+                    sh "echo $PASS | docker login -u $USER --password-stdin"
+                    sh "docker push ${IMAGE}:${BUILD_NUMBER}"
+                    sh "docker tag ${IMAGE}:${BUILD_NUMBER} ${IMAGE}:latest"
+                    sh "docker push ${IMAGE}:latest"
+                }
+            }
+        }
+        stage('Deploy') {
+            steps {
+                sh """
+                docker rm -f ${CONTAINER_NAME} || true
+                docker run -d --name ${CONTAINER_NAME} -p 8080:80 ${IMAGE}:latest
+                """
+            }
+        }
+        stage('Health Check') {
+            steps {
+                sh """
+                STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080)
+                if [ $STATUS -ne 200 ]; then
+                  echo 'Website health check failed'
+                  exit 1
+                else
+                  echo 'Website is up'
+                fi
+                """
+            }
+        }
+    }
+    post {
+        success { echo "Deployment successful: http://<EC2_PUBLIC_IP>:8080" }
+        failure { echo "Pipeline failed" }
+    }
+}
